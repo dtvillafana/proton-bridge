@@ -47,7 +47,8 @@ type Vault struct {
 
 	lock sync.RWMutex
 
-	panicHandler async.PanicHandler
+	panicHandler       async.PanicHandler
+	bridgePasswordSeed *BridgePasswordSeed
 }
 
 var ErrDecryptFailed = errors.New("failed to decrypt vault")
@@ -56,6 +57,12 @@ var ErrUnmarshal = errors.New("vault contents are corrupt")
 // New constructs a new encrypted data vault at the given filepath using the given encryption key.
 // The first error is a corruption error for an existing vault, the second errors refrain to all other errors.
 func New(vaultDir, gluonCacheDir string, key []byte, panicHandler async.PanicHandler) (*Vault, error, error) {
+	return NewWithBridgePasswordSeed(vaultDir, gluonCacheDir, key, panicHandler, nil)
+}
+
+// NewWithBridgePasswordSeed is like New, but a non-nil seed overrides the IMAP/SMTP
+// password for each account for the lifetime of the vault.
+func NewWithBridgePasswordSeed(vaultDir, gluonCacheDir string, key []byte, panicHandler async.PanicHandler, seed *BridgePasswordSeed) (*Vault, error, error) {
 	if err := os.MkdirAll(vaultDir, 0o700); err != nil {
 		return nil, nil, err
 	}
@@ -82,6 +89,10 @@ func New(vaultDir, gluonCacheDir string, key []byte, panicHandler async.PanicHan
 	}
 
 	vault.panicHandler = panicHandler
+	if seed != nil {
+		seedCopy := *seed
+		vault.bridgePasswordSeed = &seedCopy
+	}
 
 	return vault, corrupt, nil
 }

@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"runtime"
 
@@ -67,6 +68,11 @@ func WithVault(reporter *sentry.Reporter, locations *locations.Locations, keycha
 }
 
 func newVault(reporter *sentry.Reporter, locations *locations.Locations, keychains *keychain.List, obsSender observability.BasicSender, featureFlags unleash.FeatureFlagStartupStore, panicHandler async.PanicHandler) (*vault.Vault, bool, error, error) {
+	bridgePasswordSeed, err := loadBridgePasswordSeed()
+	if err != nil {
+		return nil, false, nil, err
+	}
+
 	vaultDir, err := locations.ProvideSettingsPath()
 	if err != nil {
 		return nil, false, nil, fmt.Errorf("could not get vault dir: %w", err)
@@ -117,7 +123,7 @@ func newVault(reporter *sentry.Reporter, locations *locations.Locations, keychai
 		return nil, false, nil, fmt.Errorf("could not provide gluon path: %w", err)
 	}
 
-	userVault, corrupt, err := vault.New(vaultDir, gluonCacheDir, vaultKey, panicHandler)
+	userVault, corrupt, err := vault.NewWithBridgePasswordSeed(vaultDir, gluonCacheDir, vaultKey, panicHandler, bridgePasswordSeed)
 	if err != nil {
 		obsSender.AddMetrics(observabilitymetrics.GenerateVaultCreationGenericErrorMetric())
 		return nil, false, corrupt, fmt.Errorf("could not create vault: %w", err)
@@ -139,6 +145,22 @@ func newVault(reporter *sentry.Reporter, locations *locations.Locations, keychai
 	}
 
 	return userVault, insecure, corrupt, nil
+}
+
+func loadBridgePasswordSeed() (*vault.BridgePasswordSeed, error) {
+	const seedFileEnv = "PROTON_BRIDGE_PASSWORD_SEED_FILE"
+
+	seedFile, configured := os.LookupEnv(seedFileEnv)
+	if !configured {
+		return nil, nil
+	}
+
+	seed, err := vault.LoadBridgePasswordSeed(seedFile)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", seedFileEnv, err)
+	}
+
+	return seed, nil
 }
 
 // loadVaultKey - loads the key used to encrypt the vault alongside the keychain helper used to access it.
