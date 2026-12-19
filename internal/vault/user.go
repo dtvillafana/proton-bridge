@@ -101,7 +101,9 @@ func (user *User) SetAddressMode(mode AddressMode) error {
 func (user *User) BridgePass() []byte {
 	data := user.vault.getUser(user.userID)
 	if seed := user.vault.bridgePasswordSeed; seed != nil {
-		return seed.derive(data.UserID)
+		if password := seed.derive(data.UserID, data.PrimaryEmail); password != nil {
+			return password
+		}
 	}
 
 	return data.BridgePass

@@ -60,8 +60,8 @@ func New(vaultDir, gluonCacheDir string, key []byte, panicHandler async.PanicHan
 	return NewWithBridgePasswordSeed(vaultDir, gluonCacheDir, key, panicHandler, nil)
 }
 
-// NewWithBridgePasswordSeed is like New, but a non-nil seed overrides the IMAP/SMTP
-// password for each account for the lifetime of the vault.
+// NewWithBridgePasswordSeed is like New, but uses a non-nil seed for the IMAP/SMTP
+// passwords of the accounts it applies to for the lifetime of the vault.
 func NewWithBridgePasswordSeed(vaultDir, gluonCacheDir string, key []byte, panicHandler async.PanicHandler, seed *BridgePasswordSeed) (*Vault, error, error) {
 	if err := os.MkdirAll(vaultDir, 0o700); err != nil {
 		return nil, nil, err

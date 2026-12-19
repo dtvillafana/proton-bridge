@@ -20,17 +20,21 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 )
 
 // BridgePasswordSeed is a 32-byte key for deriving local IMAP/SMTP passwords.
 type BridgePasswordSeed struct {
-	key [32]byte
+	key      [32]byte
+	username string
 }
 
-// LoadBridgePasswordSeed reads a hex-encoded seed from a file.
+// LoadBridgePasswordSeed reads a hex-encoded seed, optionally scoped to a login
+// address in a JSON object.
 func LoadBridgePasswordSeed(path string) (*BridgePasswordSeed, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -39,6 +43,21 @@ func LoadBridgePasswordSeed(path string) (*BridgePasswordSeed, error) {
 
 	seed := new(BridgePasswordSeed)
 	encoded := bytes.TrimSpace(data)
+	if bytes.HasPrefix(encoded, []byte("{")) {
+		var config struct {
+			Username string `json:"bridge_username"`
+			Seed     string `json:"bridge_password_seed"`
+		}
+		if err := json.Unmarshal(encoded, &config); err != nil {
+			return nil, errors.New("Bridge password seed configuration must be a JSON object")
+		}
+		seed.username = strings.TrimSpace(config.Username)
+		if seed.username == "" {
+			return nil, errors.New("Bridge password seed configuration requires bridge_username")
+		}
+		encoded = []byte(strings.TrimSpace(config.Seed))
+	}
+
 	if len(encoded) != hex.EncodedLen(len(seed.key)) {
 		return nil, errors.New("Bridge password seed must contain 64 hexadecimal characters")
 	}
@@ -49,10 +68,19 @@ func LoadBridgePasswordSeed(path string) (*BridgePasswordSeed, error) {
 	return seed, nil
 }
 
-func (seed *BridgePasswordSeed) derive(userID string) []byte {
+func (seed *BridgePasswordSeed) derive(userID, primaryEmail string) []byte {
 	mac := hmac.New(sha256.New, seed.key[:])
-	_, _ = mac.Write([]byte("proton-mail-bridge/imap-smtp-password/v1\x00"))
-	_, _ = mac.Write([]byte(userID))
+	if seed.username == "" {
+		_, _ = mac.Write([]byte("proton-mail-bridge/imap-smtp-password/v1\x00"))
+		_, _ = mac.Write([]byte(userID))
+	} else {
+		if !strings.EqualFold(seed.username, primaryEmail) {
+			return nil
+		}
+		// The MCP has the configured address, but does not have access to the API user ID.
+		_, _ = mac.Write([]byte("proton-mail-bridge/imap-smtp-password/by-login/v1\x00"))
+		_, _ = mac.Write([]byte(seed.username))
+	}
 	// Match the stock Bridge token length and let callers apply the usual encoding.
 	return mac.Sum(nil)[:16:16]
 }

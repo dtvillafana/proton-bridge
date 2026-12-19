@@ -61,6 +61,13 @@ host. Each host still needs its own Proton login and vault. Run `info` at the
 `protonmail-bridge --cli` prompt to retrieve the password for your mail client.
 Set the same environment variable for both the interactive CLI and the service.
 
+For the Proton Mail MCP, the file can instead be a JSON object with
+`bridge_username` (the Proton account's primary email address) and
+`bridge_password_seed` (the same 64-character hex format). In JSON mode the
+fork derives the password for that account from the configured address, so
+the MCP can compute it from the same file. Other accounts use their normal
+vault-stored passwords.
+
 To rotate the password, deploy a new seed, restart each Bridge instance, and
 update the mail clients with the new password. Bridge reads the seed at startup
 and does not write it or the derived password to the vault. An unreadable or
