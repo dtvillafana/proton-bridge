@@ -18,6 +18,7 @@
 package vault_test
 
 import (
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -96,6 +97,82 @@ func TestVault_Reset(t *testing.T) {
 	// The data is gone.
 	require.Equal(t, ports.FindFreePortFrom(1143), s.GetIMAPPort())
 	require.Equal(t, ports.FindFreePortFrom(1025), s.GetSMTPPort())
+}
+
+func TestVault_BridgePasswordSeed(t *testing.T) {
+	const (
+		accountID = "account-id"
+		seedHex   = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	)
+	vaultDir, gluonDir := t.TempDir(), t.TempDir()
+	key := []byte("my secret key")
+	seedPath := filepath.Join(t.TempDir(), "seed")
+	writeAndLoadSeed := func(contents string) *vault.BridgePasswordSeed {
+		t.Helper()
+		require.NoError(t, os.WriteFile(seedPath, []byte(contents+"\n"), 0o600))
+		seed, err := vault.LoadBridgePasswordSeed(seedPath)
+		require.NoError(t, err)
+		return seed
+	}
+	openVault := func(dir string, seed *vault.BridgePasswordSeed) *vault.Vault {
+		t.Helper()
+		v, corrupt, err := vault.NewWithBridgePasswordSeed(dir, gluonDir, key, async.NoopPanicHandler{}, seed)
+		require.NoError(t, err)
+		require.NoError(t, corrupt)
+		return v
+	}
+	addUser := func(v *vault.Vault, id string) *vault.User {
+		t.Helper()
+		user, err := v.AddUser(id, id, id+"@pm.me", "authUID", "authRef", []byte("keyPass"))
+		require.NoError(t, err)
+		return user
+	}
+
+	original := openVault(vaultDir, nil)
+	user := addUser(original, accountID)
+	originalPassword := user.BridgePass()
+	require.NoError(t, user.Close())
+	require.NoError(t, original.Close())
+
+	seed := writeAndLoadSeed(seedHex)
+	seeded := openVault(vaultDir, seed)
+	var derivedPassword []byte
+	require.NoError(t, seeded.GetUser(accountID, func(user *vault.User) {
+		derivedPassword = user.BridgePass()
+		require.Equal(t, "47b26493ca66492690b726a5e1d40989", hex.EncodeToString(derivedPassword))
+		require.Equal(t, "authRef", user.AuthRef())
+	}))
+	require.NoError(t, seeded.Close())
+
+	other := openVault(t.TempDir(), seed)
+	require.Equal(t, derivedPassword, addUser(other, accountID).BridgePass())
+	require.NotEqual(t, derivedPassword, addUser(other, "another-account").BridgePass())
+
+	rotated := openVault(vaultDir, writeAndLoadSeed("ff"+seedHex[2:]))
+	require.NoError(t, rotated.GetUser(accountID, func(user *vault.User) {
+		require.NotEqual(t, derivedPassword, user.BridgePass())
+	}))
+	require.NoError(t, rotated.Close())
+
+	scoped := openVault(vaultDir, writeAndLoadSeed(
+		`{"bridge_username":"account-id@pm.me","bridge_password_seed":"`+seedHex+`"}`,
+	))
+	require.NoError(t, scoped.GetUser(accountID, func(user *vault.User) {
+		require.Equal(t, "bfb4f09c325e1643fd1c1b893d77aae4", hex.EncodeToString(user.BridgePass()))
+		// The configured account is matched case-insensitively.
+		require.NoError(t, user.SetPrimaryEmail("ACCOUNT-ID@PM.ME"))
+		require.Equal(t, "bfb4f09c325e1643fd1c1b893d77aae4", hex.EncodeToString(user.BridgePass()))
+	}))
+	otherUser := addUser(scoped, "unconfigured-account")
+	require.NoError(t, otherUser.SetBridgePass([]byte("other password")))
+	require.Equal(t, []byte("other password"), otherUser.BridgePass())
+	require.NoError(t, otherUser.Close())
+	require.NoError(t, scoped.Close())
+
+	unseeded := openVault(vaultDir, nil)
+	require.NoError(t, unseeded.GetUser(accountID, func(user *vault.User) {
+		require.Equal(t, originalPassword, user.BridgePass())
+	}))
 }
 
 func newVault(t *testing.T) *vault.Vault {

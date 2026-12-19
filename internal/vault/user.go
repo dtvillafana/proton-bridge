@@ -101,7 +101,14 @@ func (user *User) SetAddressMode(mode AddressMode) error {
 
 // BridgePass returns the user's bridge password as raw token bytes (unencoded).
 func (user *User) BridgePass() []byte {
-	return user.vault.getUser(user.userID).BridgePass
+	data := user.vault.getUser(user.userID)
+	if seed := user.vault.bridgePasswordSeed; seed != nil {
+		if password := seed.derive(data.UserID, data.PrimaryEmail); password != nil {
+			return password
+		}
+	}
+
+	return data.BridgePass
 }
 
 // SetBridgePass saves bridge password as raw token bytes (unecoded).
